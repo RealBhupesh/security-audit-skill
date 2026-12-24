@@ -181,6 +181,9 @@ function promptFor(opts, packet) {
 
 const shellQuote = (t) => `'${String(t).replace(/'/g, "'\\''")}'`;
 
+// All workers run in this process and can start in the same millisecond: the count keeps their prompt files apart.
+let promptFiles = 0;
+
 /**
  * How to start one agent of each harness, and how to read its reply. `start` returns the command; `reply` reads the
  * saved output and returns { text } or { error }, with the tool calls when the harness reports them.
@@ -255,7 +258,7 @@ const HARNESSES = {
   command: {
     tested: false,
     start: (opts, prompt, work) => {
-      const promptFile = path.join(work, `prompt-${process.pid}-${Date.now()}.txt`);
+      const promptFile = path.join(work, `prompt-${process.pid}-${Date.now()}-${promptFiles += 1}.txt`);
       fs.writeFileSync(promptFile, prompt);
       const line = opts.command.replace(/\{prompt_file\}/g, shellQuote(promptFile)).replace(/\{prompt\}/g, shellQuote(prompt))
         .replace(/\{model\}/g, shellQuote(opts.model || "")).replace(/\{effort\}/g, shellQuote(effortOf(opts))).replace(/\{workdir\}/g, shellQuote(work));
