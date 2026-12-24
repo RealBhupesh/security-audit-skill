@@ -115,6 +115,31 @@ test("--harness command runs any command line, gives the prompt as a file, and t
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "r", "run-agents.json"), "utf8")).harness, "command");
 });
 
+test("--harness command: workers that start in the same millisecond get their own prompt files", () => {
+  const { spawnSync } = require("node:child_process");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-same-ms-"));
+  const packets = path.join(dir, "p");
+  const started = path.join(dir, "started");
+  fs.mkdirSync(packets);
+  fs.mkdirSync(started);
+  for (const name of ["u001", "u002"]) fs.writeFileSync(path.join(packets, `${name}.md`), "instructions\n=== REVIEW DATA ===\ndata\n");
+  // Every worker sees the same millisecond.
+  const freeze = path.join(dir, "freeze.cjs");
+  fs.writeFileSync(freeze, "Date.now = () => 1700000000000;\n");
+  // A stand-in agent: waits until both agents run, so both prompts are written, then replies with the packet that its prompt names.
+  const agent = path.join(dir, "agent.sh");
+  fs.writeFileSync(agent, `#!/bin/sh
+touch "${started}/$$"
+while [ "$(ls "${started}" | wc -l)" -lt 2 ]; do sleep 0.05; done
+echo "{\\"findings\\": [{\\"title\\": \\"$(grep -o 'u00[0-9][.]md' "$1" | head -n 1)\\"}]}"
+`, { mode: 0o755 });
+  const r = spawnSync(process.execPath, ["--require", freeze, path.join(__dirname, "run-agents.cjs"), "--harness", "command", "--command", `${agent} {prompt_file}`,
+    "--packets", packets, "--replies", path.join(dir, "r"), "--repo", dir, "--marker", "=== REVIEW DATA ===", "--parallel", "2", "--timeout", "30", "--yes"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const reviewed = ["u001", "u002"].map((name) => JSON.parse(fs.readFileSync(path.join(dir, "r", `${name}.txt`), "utf8")).findings[0].title);
+  assert.deepEqual(reviewed, ["u001.md", "u002.md"]);
+});
+
 test("a reply that is not valid JSON is not saved: it is no reply, the retry runs, and the text stays in raw/", async () => {
   const { spawnSync } = require("node:child_process");
   const { invalidReply } = require("./run-agents.cjs");
